@@ -19,6 +19,7 @@ class ExportStatus(str, Enum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELED = "canceled"
+    DELETED = "deleted"
 
 
 class ExportJob(BaseAPIModel):
@@ -102,11 +103,7 @@ class ExportDownloadResponse(BaseAPIModel):
 
     @property
     def url(self) -> str | None:
-        """Get URL for single-file exports (convenience property).
-
-        Returns:
-            The download URL if this is a single-file export, None otherwise.
-        """
+        """Return the single artifact's URL, or ``None`` when the export is split."""
         if self.is_single_file:
             return self.artifacts[0].url
         return None

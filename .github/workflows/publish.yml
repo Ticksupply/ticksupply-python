@@ -8,6 +8,7 @@ on:
 
 permissions:
   id-token: write
+  contents: write
 
 jobs:
   publish:
@@ -20,4 +21,41 @@ jobs:
           python-version: "3.13"
       - run: pip install build
       - run: python -m build
+
+      - name: Extract changelog section for this version
+        id: changelog
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES=$(python3 - "$VERSION" <<'PYEOF'
+          import re, sys
+          version = sys.argv[1]
+          with open("CHANGELOG.md") as f:
+              text = f.read()
+          pattern = rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+          m = re.search(pattern, text, re.MULTILINE | re.DOTALL)
+          if not m:
+              print(f"No CHANGELOG.md section found for version {version}", file=sys.stderr)
+              sys.exit(1)
+          body = m.group(1).strip()
+          if not body:
+              print(f"CHANGELOG.md section for version {version} is empty", file=sys.stderr)
+              sys.exit(1)
+          print(body)
+          PYEOF
+          )
+          {
+            echo 'notes<<CHANGELOG_EOF'
+            printf '%s\n' "$NOTES"
+            echo 'CHANGELOG_EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body: ${{ steps.changelog.outputs.notes }}

@@ -12,28 +12,23 @@ if TYPE_CHECKING:
 
 
 class AvailabilityResource(SyncResource):
-    """Synchronous resource for data availability queries.
+    """Query what historical data has been collected for a datastream.
 
-    Use this to check what data is available for a specific datastream.
+    Availability is reported as a list of time ranges (nanoseconds since
+    epoch) with row estimates. Use this to size exports or to check
+    whether a range is covered before creating an export job.
+
+    Example:
+        >>> info = client.availability.get(datastream_id=123)
+        >>> for r in info.ranges:
+        ...     print(r.from_ns, r.to_ns, r.rows_estimate)
     """
 
     def __init__(self, client: SyncHTTPClient) -> None:
         super().__init__(client)
 
     def get(self, datastream_id: int) -> AvailabilityResponse:
-        """Get data availability for a datastream.
-
-        Args:
-            datastream_id: Datastream ID to check availability for.
-
-        Returns:
-            Availability information including time ranges and row estimates.
-
-        Example:
-            >>> avail = client.availability.get(123)
-            >>> for range_ in avail.ranges:
-            ...     print(f"{range_.from_ns} - {range_.to_ns}: ~{range_.rows_estimate} rows")
-        """
+        """Get data availability for a datastream."""
         response = self._client.get(
             "/availability",
             params={"datastream_id": datastream_id},
@@ -42,23 +37,23 @@ class AvailabilityResource(SyncResource):
 
 
 class AsyncAvailabilityResource(AsyncResource):
-    """Asynchronous resource for data availability queries.
+    """Query what historical data has been collected for a datastream.
 
-    Use this to check what data is available for a specific datastream.
+    Availability is reported as a list of time ranges (nanoseconds since
+    epoch) with row estimates. Use this to size exports or to check
+    whether a range is covered before creating an export job.
+
+    Example:
+        >>> info = await client.availability.get(datastream_id=123)
+        >>> for r in info.ranges:
+        ...     print(r.from_ns, r.to_ns, r.rows_estimate)
     """
 
     def __init__(self, client: AsyncHTTPClient) -> None:
         super().__init__(client)
 
     async def get(self, datastream_id: int) -> AvailabilityResponse:
-        """Get data availability for a datastream.
-
-        Args:
-            datastream_id: Datastream ID to check availability for.
-
-        Returns:
-            Availability information including time ranges and row estimates.
-        """
+        """Get data availability for a datastream."""
         response = await self._client.get(
             "/availability",
             params={"datastream_id": datastream_id},

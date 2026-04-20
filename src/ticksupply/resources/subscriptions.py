@@ -6,6 +6,7 @@ import builtins
 from collections.abc import AsyncIterator, Iterator
 from typing import TYPE_CHECKING
 
+from ticksupply._base import build_idempotency_header
 from ticksupply.models.subscription import (
     PaginatedSubscriptions,
     Subscription,
@@ -19,10 +20,22 @@ if TYPE_CHECKING:
 
 
 class SubscriptionsResource(SyncResource):
-    """Synchronous resource for subscription operations.
+    """Create and manage data stream subscriptions.
 
-    Subscriptions allow you to receive real-time market data for specific
-    exchange/instrument/stream combinations.
+    A subscription begins collection immediately and keeps running until
+    paused or deleted. Pause/resume are idempotent. Every mutating
+    method accepts an optional ``idempotency_key`` (UUID string) that
+    the server uses to dedupe retries.
+
+    Pagination limits: ``max=100, default=50``.
+
+    Example:
+        >>> sub = client.subscriptions.create(datastream_id=123)
+        >>> client.subscriptions.pause(sub.id)
+        >>> client.subscriptions.resume(sub.id)
+        >>> for s in client.subscriptions.list_all():
+        ...     print(s.id, s.status)
+        >>> client.subscriptions.delete(sub.id)
     """
 
     def __init__(self, client: SyncHTTPClient) -> None:
@@ -34,22 +47,7 @@ class SubscriptionsResource(SyncResource):
         limit: int | None = None,
         page_token: str | None = None,
     ) -> PaginatedSubscriptions:
-        """List subscriptions for the authenticated account.
-
-        Args:
-            limit: Maximum number of subscriptions to return (default 50, max 100).
-            page_token: Token for pagination (from previous response).
-
-        Returns:
-            Paginated list of subscriptions.
-
-        Example:
-            >>> page = client.subscriptions.list(limit=10)
-            >>> for sub in page.items:
-            ...     print(f"{sub.id}: {sub.status}")
-            >>> if page.has_next:
-            ...     next_page = client.subscriptions.list(page_token=page.next_page_token)
-        """
+        """List subscriptions for the authenticated account."""
         response = self._client.get(
             "/subscriptions",
             params={"limit": limit, "page_token": page_token},
@@ -57,18 +55,7 @@ class SubscriptionsResource(SyncResource):
         return PaginatedSubscriptions.model_validate(response.json())
 
     def list_all(self, *, limit: int | None = None) -> Iterator[Subscription]:
-        """Iterate over all subscriptions with automatic pagination.
-
-        Args:
-            limit: Page size for each request (default 50, max 100).
-
-        Yields:
-            Subscription objects.
-
-        Example:
-            >>> for sub in client.subscriptions.list_all():
-            ...     print(f"{sub.id}: {sub.datastream.instrument}")
-        """
+        """Iterate over all subscriptions, paging automatically."""
         page_token: str | None = None
         while True:
             page = self.list(limit=limit, page_token=page_token)
@@ -78,103 +65,86 @@ class SubscriptionsResource(SyncResource):
             page_token = page.next_page_token
 
     def get(self, subscription_id: str) -> Subscription:
-        """Get a subscription by ID.
-
-        Args:
-            subscription_id: UUID of the subscription.
-
-        Returns:
-            Subscription details.
-
-        Example:
-            >>> sub = client.subscriptions.get("123e4567-e89b-12d3-a456-426614174000")
-            >>> print(f"Status: {sub.status}")
-        """
+        """Get a subscription by ID."""
         response = self._client.get(f"/subscriptions/{subscription_id}")
         return Subscription.model_validate(response.json())
 
-    def create(self, datastream_id: int) -> SubscriptionResponse:
-        """Create a new subscription.
+    def create(
+        self,
+        datastream_id: int,
+        *,
+        idempotency_key: str | None = None,
+    ) -> SubscriptionResponse:
+        """Create a new subscription. Collection starts immediately.
 
-        Args:
-            datastream_id: ID of the datastream to subscribe to.
-
-        Returns:
-            Created subscription details.
-
-        Example:
-            >>> # First, find the datastream_id for your desired data stream
-            >>> datastreams = client.exchanges.get_datastreams("binance", "BTCUSDT", "trades")
-            >>> datastream_id = datastreams[0].datastream_id
-            >>>
-            >>> # Create the subscription
-            >>> sub = client.subscriptions.create(datastream_id)
-            >>> print(f"Subscription created: {sub.id}")
+        The returned ``spans`` list is always empty on create — call
+        :meth:`list_spans` to retrieve the initial active span.
         """
-        response = self._client.post("/subscriptions", json_data={"datastream_id": datastream_id})
+        response = self._client.post(
+            "/subscriptions",
+            json_data={"datastream_id": datastream_id},
+            headers=build_idempotency_header(idempotency_key),
+        )
         return SubscriptionResponse.model_validate(response.json())
 
-    def delete(self, subscription_id: str) -> None:
+    def delete(self, subscription_id: str, *, idempotency_key: str | None = None) -> None:
         """Delete a subscription.
 
-        Args:
-            subscription_id: UUID of the subscription to delete.
-
-        Example:
-            >>> client.subscriptions.delete("123e4567-e89b-12d3-a456-426614174000")
+        Collection stops immediately. Existing export artifacts remain
+        downloadable, but **new exports for this datastream are rejected
+        with 403 until you re-subscribe** — re-subscribing starts a fresh
+        span, it does not restore the deleted subscription's history.
         """
-        self._client.delete(f"/subscriptions/{subscription_id}")
+        self._client.delete(
+            f"/subscriptions/{subscription_id}",
+            headers=build_idempotency_header(idempotency_key),
+        )
 
-    def pause(self, subscription_id: str) -> None:
-        """Pause a subscription.
+    def pause(self, subscription_id: str, *, idempotency_key: str | None = None) -> None:
+        """Pause collection. Idempotent; no-op if already paused."""
+        self._client.post(
+            f"/subscriptions/{subscription_id}/pause",
+            headers=build_idempotency_header(idempotency_key),
+        )
 
-        Paused subscriptions stop receiving data but can be resumed later.
+    def resume(self, subscription_id: str, *, idempotency_key: str | None = None) -> None:
+        """Resume collection for a paused subscription.
 
-        Args:
-            subscription_id: UUID of the subscription to pause.
-
-        Example:
-            >>> client.subscriptions.pause("123e4567-e89b-12d3-a456-426614174000")
+        Idempotent; no-op if already active. Cannot resume a deleted
+        subscription (create a new one instead).
         """
-        self._client.post(f"/subscriptions/{subscription_id}/pause")
-
-    def resume(self, subscription_id: str) -> None:
-        """Resume a paused subscription.
-
-        Args:
-            subscription_id: UUID of the subscription to resume.
-
-        Example:
-            >>> client.subscriptions.resume("123e4567-e89b-12d3-a456-426614174000")
-        """
-        self._client.post(f"/subscriptions/{subscription_id}/resume")
+        self._client.post(
+            f"/subscriptions/{subscription_id}/resume",
+            headers=build_idempotency_header(idempotency_key),
+        )
 
     def list_spans(self, subscription_id: str) -> builtins.list[SubscriptionSpan]:
-        """Get activity spans for a subscription.
+        """List collection spans for a subscription.
 
-        Spans represent periods when the subscription was active.
-
-        Args:
-            subscription_id: UUID of the subscription.
-
-        Returns:
-            List of subscription spans.
-
-        Example:
-            >>> spans = client.subscriptions.list_spans("123e4567-e89b-12d3-a456-426614174000")
-            >>> for span in spans:
-            ...     print(f"{span.started_at} - {span.ended_at or 'ongoing'}")
+        Spans are the time ranges over which the subscription was active;
+        only data from these ranges is available for export.
         """
         response = self._client.get(f"/subscriptions/{subscription_id}/spans")
-        data = response.json()
-        return [SubscriptionSpan.model_validate(item) for item in data]
+        return [SubscriptionSpan.model_validate(item) for item in response.json()]
 
 
 class AsyncSubscriptionsResource(AsyncResource):
-    """Asynchronous resource for subscription operations.
+    """Create and manage data stream subscriptions.
 
-    Subscriptions allow you to receive real-time market data for specific
-    exchange/instrument/stream combinations.
+    A subscription begins collection immediately and keeps running until
+    paused or deleted. Pause/resume are idempotent. Every mutating
+    method accepts an optional ``idempotency_key`` (UUID string) that
+    the server uses to dedupe retries.
+
+    Pagination limits: ``max=100, default=50``.
+
+    Example:
+        >>> sub = await client.subscriptions.create(datastream_id=123)
+        >>> await client.subscriptions.pause(sub.id)
+        >>> await client.subscriptions.resume(sub.id)
+        >>> async for s in client.subscriptions.list_all():
+        ...     print(s.id, s.status)
+        >>> await client.subscriptions.delete(sub.id)
     """
 
     def __init__(self, client: AsyncHTTPClient) -> None:
@@ -186,15 +156,7 @@ class AsyncSubscriptionsResource(AsyncResource):
         limit: int | None = None,
         page_token: str | None = None,
     ) -> PaginatedSubscriptions:
-        """List subscriptions for the authenticated account.
-
-        Args:
-            limit: Maximum number of subscriptions to return (default 50, max 100).
-            page_token: Token for pagination (from previous response).
-
-        Returns:
-            Paginated list of subscriptions.
-        """
+        """List subscriptions for the authenticated account."""
         response = await self._client.get(
             "/subscriptions",
             params={"limit": limit, "page_token": page_token},
@@ -202,14 +164,7 @@ class AsyncSubscriptionsResource(AsyncResource):
         return PaginatedSubscriptions.model_validate(response.json())
 
     async def list_all(self, *, limit: int | None = None) -> AsyncIterator[Subscription]:
-        """Iterate over all subscriptions with automatic pagination.
-
-        Args:
-            limit: Page size for each request (default 50, max 100).
-
-        Yields:
-            Subscription objects.
-        """
+        """Iterate over all subscriptions, paging automatically."""
         page_token: str | None = None
         while True:
             page = await self.list(limit=limit, page_token=page_token)
@@ -220,68 +175,64 @@ class AsyncSubscriptionsResource(AsyncResource):
             page_token = page.next_page_token
 
     async def get(self, subscription_id: str) -> Subscription:
-        """Get a subscription by ID.
-
-        Args:
-            subscription_id: UUID of the subscription.
-
-        Returns:
-            Subscription details.
-        """
+        """Get a subscription by ID."""
         response = await self._client.get(f"/subscriptions/{subscription_id}")
         return Subscription.model_validate(response.json())
 
-    async def create(self, datastream_id: int) -> SubscriptionResponse:
-        """Create a new subscription.
+    async def create(
+        self,
+        datastream_id: int,
+        *,
+        idempotency_key: str | None = None,
+    ) -> SubscriptionResponse:
+        """Create a new subscription. Collection starts immediately.
 
-        Args:
-            datastream_id: ID of the datastream to subscribe to.
-
-        Returns:
-            Created subscription details.
+        The returned ``spans`` list is always empty on create — call
+        :meth:`list_spans` to retrieve the initial active span.
         """
         response = await self._client.post(
-            "/subscriptions", json_data={"datastream_id": datastream_id}
+            "/subscriptions",
+            json_data={"datastream_id": datastream_id},
+            headers=build_idempotency_header(idempotency_key),
         )
         return SubscriptionResponse.model_validate(response.json())
 
-    async def delete(self, subscription_id: str) -> None:
+    async def delete(self, subscription_id: str, *, idempotency_key: str | None = None) -> None:
         """Delete a subscription.
 
-        Args:
-            subscription_id: UUID of the subscription to delete.
+        Collection stops immediately. Existing export artifacts remain
+        downloadable, but **new exports for this datastream are rejected
+        with 403 until you re-subscribe** — re-subscribing starts a fresh
+        span, it does not restore the deleted subscription's history.
         """
-        await self._client.delete(f"/subscriptions/{subscription_id}")
+        await self._client.delete(
+            f"/subscriptions/{subscription_id}",
+            headers=build_idempotency_header(idempotency_key),
+        )
 
-    async def pause(self, subscription_id: str) -> None:
-        """Pause a subscription.
+    async def pause(self, subscription_id: str, *, idempotency_key: str | None = None) -> None:
+        """Pause collection. Idempotent; no-op if already paused."""
+        await self._client.post(
+            f"/subscriptions/{subscription_id}/pause",
+            headers=build_idempotency_header(idempotency_key),
+        )
 
-        Paused subscriptions stop receiving data but can be resumed later.
+    async def resume(self, subscription_id: str, *, idempotency_key: str | None = None) -> None:
+        """Resume collection for a paused subscription.
 
-        Args:
-            subscription_id: UUID of the subscription to pause.
+        Idempotent; no-op if already active. Cannot resume a deleted
+        subscription (create a new one instead).
         """
-        await self._client.post(f"/subscriptions/{subscription_id}/pause")
-
-    async def resume(self, subscription_id: str) -> None:
-        """Resume a paused subscription.
-
-        Args:
-            subscription_id: UUID of the subscription to resume.
-        """
-        await self._client.post(f"/subscriptions/{subscription_id}/resume")
+        await self._client.post(
+            f"/subscriptions/{subscription_id}/resume",
+            headers=build_idempotency_header(idempotency_key),
+        )
 
     async def list_spans(self, subscription_id: str) -> builtins.list[SubscriptionSpan]:
-        """Get activity spans for a subscription.
+        """List collection spans for a subscription.
 
-        Spans represent periods when the subscription was active.
-
-        Args:
-            subscription_id: UUID of the subscription.
-
-        Returns:
-            List of subscription spans.
+        Spans are the time ranges over which the subscription was active;
+        only data from these ranges is available for export.
         """
         response = await self._client.get(f"/subscriptions/{subscription_id}/spans")
-        data = response.json()
-        return [SubscriptionSpan.model_validate(item) for item in data]
+        return [SubscriptionSpan.model_validate(item) for item in response.json()]

@@ -13,7 +13,7 @@ Basic Usage:
         client = Client()
 
         # Or with explicit API key
-        client = Client(api_key="key_xxx.secret")
+        client = Client(api_key="sk_live_...")
 
         # List exchanges
         for exchange in client.exchanges.list():
@@ -53,7 +53,7 @@ from ticksupply.exceptions import (
     TicksupplyError,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     # Clients

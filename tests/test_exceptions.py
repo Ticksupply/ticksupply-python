@@ -42,17 +42,19 @@ class TestAPIError:
     """Test APIError class."""
 
     def test_api_error_attributes(self) -> None:
-        """APIError stores code, message, http_status, and trace_id."""
+        """APIError stores code, message, http_status, request_id, and details."""
         error = APIError(
             code="not_found",
             message="Resource not found",
             http_status=404,
-            trace_id="trace-123",
+            request_id="req_abc123",
+            details={"resource": "subscription"},
         )
         assert error.code == "not_found"
         assert error.message == "Resource not found"
         assert error.http_status == 404
-        assert error.trace_id == "trace-123"
+        assert error.request_id == "req_abc123"
+        assert error.details == {"resource": "subscription"}
 
     def test_api_error_str(self) -> None:
         """APIError string includes code and message."""
@@ -64,15 +66,15 @@ class TestAPIError:
         assert "[not_found]" in str(error)
         assert "Resource not found" in str(error)
 
-    def test_api_error_str_with_trace_id(self) -> None:
-        """APIError string includes trace_id when present."""
+    def test_api_error_str_with_request_id(self) -> None:
+        """APIError string includes request_id when present."""
         error = APIError(
             code="internal",
             message="Server error",
             http_status=500,
-            trace_id="trace-456",
+            request_id="req_abc456",
         )
-        assert "trace-456" in str(error)
+        assert "req_abc456" in str(error)
 
 
 class TestRateLimitError:
@@ -136,3 +138,25 @@ class TestRaiseForErrorResponse:
         with pytest.raises(APIError) as exc_info:
             raise_for_error_response(400, "unknown_code", "Unknown error")
         assert exc_info.value.code == "unknown_code"
+
+    def test_request_id_propagated(self) -> None:
+        """request_id from header reaches the raised exception."""
+        with pytest.raises(APIError) as exc_info:
+            raise_for_error_response(
+                500,
+                "internal",
+                "Server error",
+                request_id="req_xyz789",
+            )
+        assert exc_info.value.request_id == "req_xyz789"
+
+    def test_details_propagated(self) -> None:
+        """details from the body reach the raised exception."""
+        with pytest.raises(APIError) as exc_info:
+            raise_for_error_response(
+                400,
+                "invalid_argument",
+                "Bad input",
+                details={"field": "datastream_id"},
+            )
+        assert exc_info.value.details == {"field": "datastream_id"}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -15,11 +17,16 @@ class BaseAPIModel(BaseModel):
 
 
 class ErrorDetail(BaseAPIModel):
-    """Error detail from API response."""
+    """Error detail from API response body.
+
+    The request ID for debugging is not in the body — it is returned in the
+    ``X-Request-Id`` response header and surfaced on raised exceptions as
+    ``APIError.request_id``.
+    """
 
     code: str
     message: str
-    trace_id: str | None = None
+    details: dict[str, Any] | None = None
 
 
 class ErrorResponse(BaseAPIModel):

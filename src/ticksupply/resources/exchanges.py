@@ -17,27 +17,37 @@ if TYPE_CHECKING:
 
 
 class ExchangesResource(SyncResource):
-    """Synchronous resource for exchange and catalog operations.
+    """Browse exchanges, instruments, and per-instrument datastreams.
 
-    Provides access to exchanges, instruments, stream types, and datastreams.
+    All list endpoints support cursor pagination via ``limit`` and
+    ``page_token``. Pagination limits on this resource are ``max=1000,
+    default=100`` (higher than the account-owned resources).
+
+    To list datastreams for a whole exchange (without fixing an
+    instrument), use :meth:`DatastreamsResource.list` with the
+    ``exchange`` filter — e.g. ``client.datastreams.list(exchange="binance")``.
+
+    Example:
+        >>> for exchange in client.exchanges.list():
+        ...     print(exchange.code, exchange.display_name)
+        >>>
+        >>> page = client.exchanges.list_instruments("binance", base="BTC")
+        >>> for inst in page.items:
+        ...     print(inst.symbol)
+        >>>
+        >>> streams = client.exchanges.list_datastreams(
+        ...     "binance", "BTCUSDT", stream_type="trades"
+        ... )
+        >>> datastream_id = streams.items[0].datastream_id
     """
 
     def __init__(self, client: SyncHTTPClient) -> None:
         super().__init__(client)
 
     def list(self) -> builtins.list[Exchange]:
-        """List all available exchanges.
-
-        Returns:
-            List of exchanges.
-
-        Example:
-            >>> for exchange in client.exchanges.list():
-            ...     print(f"{exchange.code}: {exchange.display_name}")
-        """
+        """List all available exchanges."""
         response = self._client.get("/exchanges")
-        data = response.json()
-        return [Exchange.model_validate(item) for item in data]
+        return [Exchange.model_validate(item) for item in response.json()]
 
     def list_instruments(
         self,
@@ -53,25 +63,9 @@ class ExchangesResource(SyncResource):
         """List instruments for an exchange with pagination.
 
         Args:
-            exchange: Exchange code (e.g., "binance").
-            search: Optional search term to filter instruments by symbol.
-            base: Filter by base asset (e.g., "BTC").
-            quote: Filter by quote asset (e.g., "USDT").
-            instrument_type: Filter by instrument type (e.g., "spot", "perpetual").
-            limit: Maximum number of instruments per page (1-1000, default 100).
-            page_token: Pagination cursor from previous response.
-
-        Returns:
-            Paginated list of instruments.
-
-        Example:
-            >>> result = client.exchanges.list_instruments("binance", base="BTC", limit=10)
-            >>> for inst in result.items:
-            ...     print(f"{inst.symbol}: {inst.base}/{inst.quote}")
-            >>> if result.has_next:
-            ...     next_page = client.exchanges.list_instruments(
-            ...         "binance", base="BTC", page_token=result.next_page_token
-            ...     )
+            search: Substring match on instrument symbol.
+            instrument_type: E.g. ``spot``, ``perpetual``, ``futures``, ``option``.
+            limit: Max 1000, default 100.
         """
         response = self._client.get(
             f"/exchanges/{exchange}/instruments",
@@ -96,28 +90,10 @@ class ExchangesResource(SyncResource):
         limit: int = 100,
         page_token: str | None = None,
     ) -> PaginatedDatastreams:
-        """List datastreams for an exchange and instrument.
+        """List datastreams for a single exchange + instrument.
 
         Args:
-            exchange: Exchange code (e.g., "binance").
-            instrument: Instrument symbol (e.g., "BTCUSDT").
-            stream_type: Optional stream type code to filter by (e.g., "trade").
-            wire_format: Optional wire format code to filter by (e.g., "json").
-            limit: Maximum number of results per page (1-1000, default 100).
-            page_token: Pagination cursor from previous response.
-
-        Returns:
-            Paginated list of datastreams.
-
-        Example:
-            >>> # Get all datastreams for an instrument
-            >>> result = client.exchanges.list_datastreams("binance", "BTCUSDT")
-            >>> for ds in result.items:
-            ...     print(f"{ds.stream_type}/{ds.wire_format}: {ds.datastream_id}")
-            >>> # Filter by stream type
-            >>> trades = client.exchanges.list_datastreams(
-            ...     "binance", "BTCUSDT", stream_type="trade"
-            ... )
+            limit: Max 1000, default 100.
         """
         response = self._client.get(
             f"/exchanges/{exchange}/instruments/{instrument}/datastreams",
@@ -132,27 +108,37 @@ class ExchangesResource(SyncResource):
 
 
 class AsyncExchangesResource(AsyncResource):
-    """Asynchronous resource for exchange and catalog operations.
+    """Browse exchanges, instruments, and per-instrument datastreams.
 
-    Provides access to exchanges, instruments, stream types, and datastreams.
+    All list endpoints support cursor pagination via ``limit`` and
+    ``page_token``. Pagination limits on this resource are ``max=1000,
+    default=100`` (higher than the account-owned resources).
+
+    To list datastreams for a whole exchange (without fixing an
+    instrument), use :meth:`AsyncDatastreamsResource.list` with the
+    ``exchange`` filter — e.g. ``await client.datastreams.list(exchange="binance")``.
+
+    Example:
+        >>> for exchange in await client.exchanges.list():
+        ...     print(exchange.code, exchange.display_name)
+        >>>
+        >>> page = await client.exchanges.list_instruments("binance", base="BTC")
+        >>> for inst in page.items:
+        ...     print(inst.symbol)
+        >>>
+        >>> streams = await client.exchanges.list_datastreams(
+        ...     "binance", "BTCUSDT", stream_type="trades"
+        ... )
+        >>> datastream_id = streams.items[0].datastream_id
     """
 
     def __init__(self, client: AsyncHTTPClient) -> None:
         super().__init__(client)
 
     async def list(self) -> builtins.list[Exchange]:
-        """List all available exchanges.
-
-        Returns:
-            List of exchanges.
-
-        Example:
-            >>> async for exchange in await client.exchanges.list():
-            ...     print(f"{exchange.code}: {exchange.display_name}")
-        """
+        """List all available exchanges."""
         response = await self._client.get("/exchanges")
-        data = response.json()
-        return [Exchange.model_validate(item) for item in data]
+        return [Exchange.model_validate(item) for item in response.json()]
 
     async def list_instruments(
         self,
@@ -168,25 +154,9 @@ class AsyncExchangesResource(AsyncResource):
         """List instruments for an exchange with pagination.
 
         Args:
-            exchange: Exchange code (e.g., "binance").
-            search: Optional search term to filter instruments by symbol.
-            base: Filter by base asset (e.g., "BTC").
-            quote: Filter by quote asset (e.g., "USDT").
-            instrument_type: Filter by instrument type (e.g., "spot", "perpetual").
-            limit: Maximum number of instruments per page (1-1000, default 100).
-            page_token: Pagination cursor from previous response.
-
-        Returns:
-            Paginated list of instruments.
-
-        Example:
-            >>> result = await client.exchanges.list_instruments("binance", base="BTC")
-            >>> for inst in result.items:
-            ...     print(f"{inst.symbol}: {inst.base}/{inst.quote}")
-            >>> if result.has_next:
-            ...     next_page = await client.exchanges.list_instruments(
-            ...         "binance", base="BTC", page_token=result.next_page_token
-            ...     )
+            search: Substring match on instrument symbol.
+            instrument_type: E.g. ``spot``, ``perpetual``, ``futures``, ``option``.
+            limit: Max 1000, default 100.
         """
         response = await self._client.get(
             f"/exchanges/{exchange}/instruments",
@@ -211,28 +181,10 @@ class AsyncExchangesResource(AsyncResource):
         limit: int = 100,
         page_token: str | None = None,
     ) -> PaginatedDatastreams:
-        """List datastreams for an exchange and instrument.
+        """List datastreams for a single exchange + instrument.
 
         Args:
-            exchange: Exchange code (e.g., "binance").
-            instrument: Instrument symbol (e.g., "BTCUSDT").
-            stream_type: Optional stream type code to filter by (e.g., "trade").
-            wire_format: Optional wire format code to filter by (e.g., "json").
-            limit: Maximum number of results per page (1-1000, default 100).
-            page_token: Pagination cursor from previous response.
-
-        Returns:
-            Paginated list of datastreams.
-
-        Example:
-            >>> # Get all datastreams for an instrument
-            >>> result = await client.exchanges.list_datastreams("binance", "BTCUSDT")
-            >>> for ds in result.items:
-            ...     print(f"{ds.stream_type}/{ds.wire_format}: {ds.datastream_id}")
-            >>> # Filter by stream type
-            >>> trades = await client.exchanges.list_datastreams(
-            ...     "binance", "BTCUSDT", stream_type="trade"
-            ... )
+            limit: Max 1000, default 100.
         """
         response = await self._client.get(
             f"/exchanges/{exchange}/instruments/{instrument}/datastreams",

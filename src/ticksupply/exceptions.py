@@ -6,6 +6,8 @@ All exceptions inherit from TicksupplyError.
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class TicksupplyError(Exception):
     """Base exception for all Ticksupply client errors."""
@@ -20,7 +22,9 @@ class APIError(TicksupplyError):
         code: Error code from the API (e.g., "not_found", "rate_limited").
         message: Human-readable error message.
         http_status: HTTP status code.
-        trace_id: Optional trace ID for debugging.
+        request_id: Value of the ``X-Request-Id`` response header, if present.
+            Include this when contacting support.
+        details: Optional structured error details from the response body.
     """
 
     def __init__(
@@ -28,18 +32,20 @@ class APIError(TicksupplyError):
         code: str,
         message: str,
         http_status: int,
-        trace_id: str | None = None,
+        request_id: str | None = None,
+        details: dict[str, Any] | None = None,
     ) -> None:
         self.code = code
         self.message = message
         self.http_status = http_status
-        self.trace_id = trace_id
+        self.request_id = request_id
+        self.details = details
         super().__init__(self._format_message())
 
     def _format_message(self) -> str:
         msg = f"[{self.code}] {self.message}"
-        if self.trace_id:
-            msg += f" (trace_id: {self.trace_id})"
+        if self.request_id:
+            msg += f" (request_id: {self.request_id})"
         return msg
 
 
@@ -79,11 +85,12 @@ class RateLimitError(APIError):
         code: str,
         message: str,
         http_status: int,
-        trace_id: str | None = None,
+        request_id: str | None = None,
+        details: dict[str, Any] | None = None,
         retry_after: int | None = None,
     ) -> None:
         self.retry_after = retry_after
-        super().__init__(code, message, http_status, trace_id)
+        super().__init__(code, message, http_status, request_id, details)
 
     def _format_message(self) -> str:
         msg = super()._format_message()
@@ -136,7 +143,8 @@ def raise_for_error_response(
     http_status: int,
     code: str,
     message: str,
-    trace_id: str | None = None,
+    request_id: str | None = None,
+    details: dict[str, Any] | None = None,
     retry_after: int | None = None,
 ) -> None:
     """Raise the appropriate exception for an API error response.
@@ -145,7 +153,8 @@ def raise_for_error_response(
         http_status: HTTP status code.
         code: Error code from the API.
         message: Error message from the API.
-        trace_id: Optional trace ID.
+        request_id: ``X-Request-Id`` response header value, if any.
+        details: Optional structured error details from the response body.
         retry_after: Optional retry-after seconds (for rate limiting).
 
     Raises:
@@ -158,7 +167,8 @@ def raise_for_error_response(
             code=code,
             message=message,
             http_status=http_status,
-            trace_id=trace_id,
+            request_id=request_id,
+            details=details,
             retry_after=retry_after,
         )
     else:
@@ -166,5 +176,6 @@ def raise_for_error_response(
             code=code,
             message=message,
             http_status=http_status,
-            trace_id=trace_id,
+            request_id=request_id,
+            details=details,
         )

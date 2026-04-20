@@ -5,6 +5,7 @@ This module exports all Pydantic models used by the Ticksupply client.
 
 from __future__ import annotations
 
+from ticksupply.models.billing import AccessStatus, BillingSummary, BillingUsage
 from ticksupply.models.catalog import (
     DatastreamInfo,
     Exchange,
@@ -12,7 +13,7 @@ from ticksupply.models.catalog import (
     PaginatedDatastreams,
     PaginatedInstruments,
 )
-from ticksupply.models.common import ErrorResponse
+from ticksupply.models.common import ErrorDetail, ErrorResponse
 from ticksupply.models.export import (
     ArtifactDownload,
     AvailabilityRange,
@@ -21,6 +22,19 @@ from ticksupply.models.export import (
     ExportJob,
     ExportStatus,
     PaginatedExportJobs,
+)
+from ticksupply.models.schema import (
+    CreateSchemaColumnRequest,
+    DeriveArrayInput,
+    DeriveField,
+    ExchangeExtractor,
+    ExportSchema,
+    ExportSchemaListItem,
+    ExportSchemaWithVersion,
+    JsonExtraction,
+    MetaExtraction,
+    StreamCategory,
+    UnfoldConfig,
 )
 from ticksupply.models.subscription import (
     PaginatedSubscriptions,
@@ -32,6 +46,7 @@ from ticksupply.models.subscription import (
 
 __all__ = [
     # Common
+    "ErrorDetail",
     "ErrorResponse",
     # Catalog
     "Exchange",
@@ -53,4 +68,20 @@ __all__ = [
     "ArtifactDownload",
     "AvailabilityRange",
     "AvailabilityResponse",
+    # Export schemas
+    "CreateSchemaColumnRequest",
+    "DeriveArrayInput",
+    "DeriveField",
+    "ExchangeExtractor",
+    "ExportSchema",
+    "ExportSchemaListItem",
+    "ExportSchemaWithVersion",
+    "JsonExtraction",
+    "MetaExtraction",
+    "StreamCategory",
+    "UnfoldConfig",
+    # Billing
+    "AccessStatus",
+    "BillingSummary",
+    "BillingUsage",
 ]

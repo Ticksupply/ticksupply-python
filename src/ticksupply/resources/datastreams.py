@@ -12,7 +12,21 @@ if TYPE_CHECKING:
 
 
 class DatastreamsResource(SyncResource):
-    """Synchronous resource for datastream catalog operations."""
+    """Query all datastreams with optional filters.
+
+    Use this when you want to filter datastreams across exchanges and
+    instruments in one call. For a single exchange + instrument, prefer
+    :meth:`ExchangesResource.list_datastreams`.
+
+    Pagination limits: ``max=1000, default=100``.
+
+    Example:
+        >>> page = client.datastreams.list(
+        ...     exchange="binance", stream_type="trades"
+        ... )
+        >>> for ds in page.items:
+        ...     print(ds.datastream_id, ds.instrument)
+    """
 
     def __init__(self, client: SyncHTTPClient) -> None:
         super().__init__(client)
@@ -30,28 +44,7 @@ class DatastreamsResource(SyncResource):
         """List datastreams with optional filters.
 
         Args:
-            exchange: Filter by exchange code.
-            instrument: Filter by instrument symbol.
-            stream_type: Filter by stream type.
-            wire_format: Filter by wire format.
-            limit: Maximum results per page (1-1000).
-            page_token: Pagination cursor.
-
-        Returns:
-            Paginated list of datastreams.
-
-        Example:
-            >>> # List all datastreams
-            >>> all_streams = client.datastreams.list()
-
-            >>> # Filter by exchange
-            >>> binance_streams = client.datastreams.list(exchange="binance")
-
-            >>> # Filter by exchange and instrument
-            >>> btc_streams = client.datastreams.list(
-            ...     exchange="binance",
-            ...     instrument="BTCUSDT"
-            ... )
+            limit: Max 1000, default 100.
         """
         response = self._client.get(
             "/datastreams",
@@ -68,7 +61,21 @@ class DatastreamsResource(SyncResource):
 
 
 class AsyncDatastreamsResource(AsyncResource):
-    """Asynchronous resource for datastream catalog operations."""
+    """Query all datastreams with optional filters.
+
+    Use this when you want to filter datastreams across exchanges and
+    instruments in one call. For a single exchange + instrument, prefer
+    :meth:`AsyncExchangesResource.list_datastreams`.
+
+    Pagination limits: ``max=1000, default=100``.
+
+    Example:
+        >>> page = await client.datastreams.list(
+        ...     exchange="binance", stream_type="trades"
+        ... )
+        >>> for ds in page.items:
+        ...     print(ds.datastream_id, ds.instrument)
+    """
 
     def __init__(self, client: AsyncHTTPClient) -> None:
         super().__init__(client)
@@ -86,28 +93,7 @@ class AsyncDatastreamsResource(AsyncResource):
         """List datastreams with optional filters.
 
         Args:
-            exchange: Filter by exchange code.
-            instrument: Filter by instrument symbol.
-            stream_type: Filter by stream type.
-            wire_format: Filter by wire format.
-            limit: Maximum results per page (1-1000).
-            page_token: Pagination cursor.
-
-        Returns:
-            Paginated list of datastreams.
-
-        Example:
-            >>> # List all datastreams
-            >>> all_streams = await client.datastreams.list()
-
-            >>> # Filter by exchange
-            >>> binance_streams = await client.datastreams.list(exchange="binance")
-
-            >>> # Filter by exchange and instrument
-            >>> btc_streams = await client.datastreams.list(
-            ...     exchange="binance",
-            ...     instrument="BTCUSDT"
-            ... )
+            limit: Max 1000, default 100.
         """
         response = await self._client.get(
             "/datastreams",

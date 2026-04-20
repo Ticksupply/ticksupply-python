@@ -6,8 +6,10 @@ from typing import Any
 
 from ticksupply._base import AsyncHTTPClient, ClientConfig
 from ticksupply.resources.availability import AsyncAvailabilityResource
+from ticksupply.resources.billing import AsyncBillingResource
 from ticksupply.resources.datastreams import AsyncDatastreamsResource
 from ticksupply.resources.exchanges import AsyncExchangesResource
+from ticksupply.resources.export_schemas import AsyncExportSchemasResource
 from ticksupply.resources.exports import AsyncExportsResource
 from ticksupply.resources.subscriptions import AsyncSubscriptionsResource
 
@@ -15,47 +17,25 @@ from ticksupply.resources.subscriptions import AsyncSubscriptionsResource
 class AsyncClient:
     """Asynchronous client for the Ticksupply API.
 
-    The client provides access to market data subscriptions and exports
-    through resource-based namespaces.
+    Exposes seven resource namespaces: ``exchanges``, ``datastreams``,
+    ``subscriptions``, ``exports``, ``export_schemas``, ``availability``,
+    ``billing``. See each resource class for usage.
 
     Args:
-        api_key: API key for authentication. If not provided, reads from
-            TICKSUPPLY_API_KEY environment variable.
-        base_url: Base URL for the API. Defaults to https://api.ticksupply.com/v1.
+        api_key: Falls back to ``TICKSUPPLY_API_KEY`` environment variable.
+        base_url: Defaults to ``https://api.ticksupply.com/v1``.
         timeout: Request timeout in seconds. Defaults to 30.
-        max_retries: Maximum number of retries for failed requests. Defaults to 3.
+        max_retries: Retry count for network errors and 429s. Defaults to 3;
+            set to 0 to disable.
 
     Example:
-        Basic usage with async context manager::
-
-            >>> import asyncio
-            >>> from ticksupply import AsyncClient
-            >>>
-            >>> async def main():
-            ...     async with AsyncClient() as client:
-            ...         # List exchanges
-            ...         exchanges = await client.exchanges.list()
-            ...         for exchange in exchanges:
-            ...             print(f"{exchange.code}: {exchange.display_name}")
-            >>>
-            >>> asyncio.run(main())
-
-        Creating a subscription::
-
-            >>> async with AsyncClient(api_key="key_xxx.secret") as client:
-            ...     # Find the variant for binance BTCUSDT trades
-            ...     ds = await client.exchanges.get_datastream("binance", "BTCUSDT", "trades")
-            ...     variant_id = ds.variants[0].variant_id
-            ...
-            ...     # Create the subscription
-            ...     sub = await client.subscriptions.create(variant_id)
-            ...     print(f"Subscription ID: {sub.id}")
-
-        Iterating with async for::
-
-            >>> async with AsyncClient() as client:
-            ...     async for sub in client.subscriptions.list_all():
-            ...         print(f"{sub.id}: {sub.status}")
+        >>> import asyncio
+        >>> from ticksupply import AsyncClient
+        >>> async def main():
+        ...     async with AsyncClient() as client:
+        ...         for exchange in await client.exchanges.list():
+        ...             print(exchange.code)
+        >>> asyncio.run(main())
     """
 
     def __init__(
@@ -66,7 +46,6 @@ class AsyncClient:
         timeout: float | None = None,
         max_retries: int | None = None,
     ) -> None:
-        # Build config with defaults
         config_kwargs: dict[str, Any] = {}
         if api_key is not None:
             config_kwargs["api_key"] = api_key
@@ -80,69 +59,55 @@ class AsyncClient:
         self._config = ClientConfig(**config_kwargs)
         self._http_client = AsyncHTTPClient(self._config)
 
-        # Initialize resources
         self._exchanges = AsyncExchangesResource(self._http_client)
         self._datastreams = AsyncDatastreamsResource(self._http_client)
         self._subscriptions = AsyncSubscriptionsResource(self._http_client)
         self._exports = AsyncExportsResource(self._http_client)
+        self._export_schemas = AsyncExportSchemasResource(self._http_client)
         self._availability = AsyncAvailabilityResource(self._http_client)
+        self._billing = AsyncBillingResource(self._http_client)
 
     @property
     def exchanges(self) -> AsyncExchangesResource:
-        """Access exchange and catalog operations.
-
-        Provides methods to list exchanges, instruments, and datastreams.
-        """
+        """Browse exchanges, instruments, and per-instrument datastreams."""
         return self._exchanges
 
     @property
     def datastreams(self) -> AsyncDatastreamsResource:
-        """Access datastream catalog operations.
-
-        Provides methods to list and filter available datastreams
-        across all exchanges and instruments.
-        """
+        """Query all datastreams with optional filters."""
         return self._datastreams
 
     @property
     def subscriptions(self) -> AsyncSubscriptionsResource:
-        """Access subscription operations.
-
-        Provides methods to create, list, pause, resume, and delete
-        data stream subscriptions.
-        """
+        """Create and manage data stream subscriptions."""
         return self._subscriptions
 
     @property
     def exports(self) -> AsyncExportsResource:
-        """Access export operations.
-
-        Provides methods to create, list, and download historical
-        data exports.
-        """
+        """Create and download historical-data exports."""
         return self._exports
 
     @property
-    def availability(self) -> AsyncAvailabilityResource:
-        """Access data availability queries.
+    def export_schemas(self) -> AsyncExportSchemasResource:
+        """Manage custom column schemas used by CSV exports."""
+        return self._export_schemas
 
-        Provides methods to check what data is available for
-        specific datastreams.
-        """
+    @property
+    def availability(self) -> AsyncAvailabilityResource:
+        """Query what historical data has been collected for a datastream."""
         return self._availability
 
-    async def close(self) -> None:
-        """Close the client and release resources.
+    @property
+    def billing(self) -> AsyncBillingResource:
+        """Inspect account billing state and current-period usage."""
+        return self._billing
 
-        This should be called when you're done using the client,
-        unless you're using the async context manager pattern.
-        """
+    async def close(self) -> None:
+        """Close the underlying HTTP client. Not needed with an async context manager."""
         await self._http_client.close()
 
     async def __aenter__(self) -> AsyncClient:
-        """Enter async context manager."""
         return self
 
     async def __aexit__(self, *args: Any) -> None:
-        """Exit async context manager and close resources."""
         await self.close()

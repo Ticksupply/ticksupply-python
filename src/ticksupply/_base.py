@@ -19,6 +19,7 @@ from tenacity import (
 from ticksupply.exceptions import (
     NetworkError,
     RateLimitError,
+    ServerError,
     raise_for_error_response,
 )
 from ticksupply.models.common import ErrorResponse
@@ -62,17 +63,40 @@ class ClientConfig:
 
 
 def datetime_to_nanoseconds(dt: datetime) -> int:
-    """Convert datetime to nanoseconds since epoch.
-
-    Args:
-        dt: Datetime object. If naive, assumed to be UTC.
-
-    Returns:
-        Nanoseconds since Unix epoch.
-    """
+    """Convert a datetime to nanoseconds since Unix epoch (UTC if naive)."""
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return int(dt.timestamp() * 1_000_000_000)
+
+
+def encode_timestamp(value: datetime | int | str) -> str:
+    """Encode a user-supplied timestamp for the API.
+
+    Accepts:
+    - ``datetime`` — converted to nanoseconds-since-epoch string (UTC if naive).
+    - ``int`` — treated as nanoseconds-since-epoch; returned as a string to
+      preserve precision across JSON.
+    - ``str`` — passed through verbatim. Caller is responsible for supplying
+      either an ISO 8601 datetime or a nanosecond string the API accepts.
+    """
+    if isinstance(value, datetime):
+        return str(datetime_to_nanoseconds(value))
+    if isinstance(value, bool):  # bool is a subclass of int; reject explicitly
+        raise TypeError("Timestamp must be datetime, int, or str, not bool")
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return value
+    raise TypeError(
+        f"Timestamp must be datetime, int (nanoseconds), or str; got {type(value).__name__}"
+    )
+
+
+def build_idempotency_header(key: str | None) -> dict[str, str] | None:
+    """Return an ``Idempotency-Key`` header dict if a key is provided."""
+    if key is None:
+        return None
+    return {"Idempotency-Key": key}
 
 
 class BaseHTTPClient:
@@ -101,6 +125,8 @@ class BaseHTTPClient:
         if response.is_success:
             return
 
+        request_id = response.headers.get("X-Request-Id")
+
         # Try to parse error response
         try:
             error_data = response.json()
@@ -108,7 +134,7 @@ class BaseHTTPClient:
             error = error_response.error
 
             # Get retry-after header for rate limiting
-            retry_after = None
+            retry_after: int | None = None
             if response.status_code == 429:
                 retry_after_header = response.headers.get("Retry-After")
                 if retry_after_header:
@@ -121,7 +147,8 @@ class BaseHTTPClient:
                 http_status=response.status_code,
                 code=error.code,
                 message=error.message,
-                trace_id=error.trace_id,
+                request_id=request_id,
+                details=error.details,
                 retry_after=retry_after,
             )
         except (ValueError, KeyError):
@@ -130,17 +157,11 @@ class BaseHTTPClient:
                 http_status=response.status_code,
                 code="unknown",
                 message=response.text or f"HTTP {response.status_code}",
+                request_id=request_id,
             )
 
     def _build_url(self, path: str) -> str:
-        """Build full URL from path.
-
-        Args:
-            path: API path (e.g., "/exchanges").
-
-        Returns:
-            Full URL.
-        """
+        """Build the full request URL from an API path."""
         base = self._config.base_url.rstrip("/")
         path = path.lstrip("/")
         return f"{base}/{path}"
@@ -152,6 +173,7 @@ class SyncHTTPClient(BaseHTTPClient):
     def __init__(self, config: ClientConfig) -> None:
         super().__init__(config)
         self._client: httpx.Client | None = None
+        self._closed = False
 
     def _get_client(self) -> httpx.Client:
         """Get or create the HTTP client."""
@@ -167,6 +189,7 @@ class SyncHTTPClient(BaseHTTPClient):
         if self._client is not None:
             self._client.close()
             self._client = None
+        self._closed = True
 
     def __enter__(self) -> SyncHTTPClient:
         return self
@@ -179,9 +202,12 @@ class SyncHTTPClient(BaseHTTPClient):
         method: str,
         path: str,
         params: dict[str, Any] | None = None,
-        json_data: dict[str, Any] | None = None,
+        json_data: Any = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make an HTTP request without retry logic."""
+        if self._closed:
+            raise RuntimeError("Client is closed; create a new instance.")
         client = self._get_client()
         url = self._build_url(path)
 
@@ -189,12 +215,20 @@ class SyncHTTPClient(BaseHTTPClient):
         if params:
             params = {k: v for k, v in params.items() if v is not None}
 
+        # Filter out None values from headers
+        request_headers: dict[str, str] | None = None
+        if headers:
+            request_headers = {k: v for k, v in headers.items() if v is not None}
+            if not request_headers:
+                request_headers = None
+
         try:
             response = client.request(
                 method=method,
                 url=url,
                 params=params,
                 json=json_data,
+                headers=request_headers,
             )
             self._handle_response_error(response)
             return response
@@ -206,44 +240,37 @@ class SyncHTTPClient(BaseHTTPClient):
         method: str,
         path: str,
         params: dict[str, Any] | None = None,
-        json_data: dict[str, Any] | None = None,
+        json_data: Any = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make an HTTP request with retry logic.
-
-        Args:
-            method: HTTP method (GET, POST, etc.).
-            path: API path.
-            params: Query parameters.
-            json_data: JSON body data.
-
-        Returns:
-            HTTP response.
 
         Raises:
             APIError: On API errors.
             NetworkError: On network errors.
         """
         if self._config.max_retries > 0:
-            return self._request_with_retry(method, path, params, json_data)
-        return self._make_request(method, path, params, json_data)
+            return self._request_with_retry(method, path, params, json_data, headers)
+        return self._make_request(method, path, params, json_data, headers)
 
     def _request_with_retry(
         self,
         method: str,
         path: str,
         params: dict[str, Any] | None = None,
-        json_data: dict[str, Any] | None = None,
+        json_data: Any = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make request with retry logic using tenacity."""
 
         @retry(
             stop=stop_after_attempt(self._config.max_retries + 1),
             wait=wait_exponential_jitter(initial=1, max=60, jitter=5),
-            retry=retry_if_exception_type((NetworkError, RateLimitError)),
+            retry=retry_if_exception_type((NetworkError, RateLimitError, ServerError)),
             reraise=True,
         )
         def _do_request() -> httpx.Response:
-            return self._make_request(method, path, params, json_data)
+            return self._make_request(method, path, params, json_data, headers)
 
         return _do_request()
 
@@ -251,26 +278,39 @@ class SyncHTTPClient(BaseHTTPClient):
         self,
         path: str,
         params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make a GET request."""
-        return self.request("GET", path, params=params)
+        return self.request("GET", path, params=params, headers=headers)
 
     def post(
         self,
         path: str,
-        json_data: dict[str, Any] | None = None,
+        json_data: Any = None,
         params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make a POST request."""
-        return self.request("POST", path, params=params, json_data=json_data)
+        return self.request("POST", path, params=params, json_data=json_data, headers=headers)
+
+    def put(
+        self,
+        path: str,
+        json_data: Any = None,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """Make a PUT request."""
+        return self.request("PUT", path, params=params, json_data=json_data, headers=headers)
 
     def delete(
         self,
         path: str,
         params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make a DELETE request."""
-        return self.request("DELETE", path, params=params)
+        return self.request("DELETE", path, params=params, headers=headers)
 
 
 class AsyncHTTPClient(BaseHTTPClient):
@@ -279,6 +319,7 @@ class AsyncHTTPClient(BaseHTTPClient):
     def __init__(self, config: ClientConfig) -> None:
         super().__init__(config)
         self._client: httpx.AsyncClient | None = None
+        self._closed = False
 
     def _get_client(self) -> httpx.AsyncClient:
         """Get or create the async HTTP client."""
@@ -294,6 +335,7 @@ class AsyncHTTPClient(BaseHTTPClient):
         if self._client is not None:
             await self._client.aclose()
             self._client = None
+        self._closed = True
 
     async def __aenter__(self) -> AsyncHTTPClient:
         return self
@@ -306,9 +348,12 @@ class AsyncHTTPClient(BaseHTTPClient):
         method: str,
         path: str,
         params: dict[str, Any] | None = None,
-        json_data: dict[str, Any] | None = None,
+        json_data: Any = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make an HTTP request without retry logic."""
+        if self._closed:
+            raise RuntimeError("Client is closed; create a new instance.")
         client = self._get_client()
         url = self._build_url(path)
 
@@ -316,12 +361,19 @@ class AsyncHTTPClient(BaseHTTPClient):
         if params:
             params = {k: v for k, v in params.items() if v is not None}
 
+        request_headers: dict[str, str] | None = None
+        if headers:
+            request_headers = {k: v for k, v in headers.items() if v is not None}
+            if not request_headers:
+                request_headers = None
+
         try:
             response = await client.request(
                 method=method,
                 url=url,
                 params=params,
                 json=json_data,
+                headers=request_headers,
             )
             self._handle_response_error(response)
             return response
@@ -333,44 +385,37 @@ class AsyncHTTPClient(BaseHTTPClient):
         method: str,
         path: str,
         params: dict[str, Any] | None = None,
-        json_data: dict[str, Any] | None = None,
+        json_data: Any = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make an HTTP request with retry logic.
-
-        Args:
-            method: HTTP method (GET, POST, etc.).
-            path: API path.
-            params: Query parameters.
-            json_data: JSON body data.
-
-        Returns:
-            HTTP response.
 
         Raises:
             APIError: On API errors.
             NetworkError: On network errors.
         """
         if self._config.max_retries > 0:
-            return await self._request_with_retry(method, path, params, json_data)
-        return await self._make_request(method, path, params, json_data)
+            return await self._request_with_retry(method, path, params, json_data, headers)
+        return await self._make_request(method, path, params, json_data, headers)
 
     async def _request_with_retry(
         self,
         method: str,
         path: str,
         params: dict[str, Any] | None = None,
-        json_data: dict[str, Any] | None = None,
+        json_data: Any = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make request with retry logic using tenacity."""
 
         @retry(
             stop=stop_after_attempt(self._config.max_retries + 1),
             wait=wait_exponential_jitter(initial=1, max=60, jitter=5),
-            retry=retry_if_exception_type((NetworkError, RateLimitError)),
+            retry=retry_if_exception_type((NetworkError, RateLimitError, ServerError)),
             reraise=True,
         )
         async def _do_request() -> httpx.Response:
-            return await self._make_request(method, path, params, json_data)
+            return await self._make_request(method, path, params, json_data, headers)
 
         return await _do_request()
 
@@ -378,23 +423,36 @@ class AsyncHTTPClient(BaseHTTPClient):
         self,
         path: str,
         params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make a GET request."""
-        return await self.request("GET", path, params=params)
+        return await self.request("GET", path, params=params, headers=headers)
 
     async def post(
         self,
         path: str,
-        json_data: dict[str, Any] | None = None,
+        json_data: Any = None,
         params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make a POST request."""
-        return await self.request("POST", path, params=params, json_data=json_data)
+        return await self.request("POST", path, params=params, json_data=json_data, headers=headers)
+
+    async def put(
+        self,
+        path: str,
+        json_data: Any = None,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """Make a PUT request."""
+        return await self.request("PUT", path, params=params, json_data=json_data, headers=headers)
 
     async def delete(
         self,
         path: str,
         params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Make a DELETE request."""
-        return await self.request("DELETE", path, params=params)
+        return await self.request("DELETE", path, params=params, headers=headers)
